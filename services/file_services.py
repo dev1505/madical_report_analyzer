@@ -1,0 +1,216 @@
+import hashlib
+from typing import Any, Callable, Dict
+
+from fastapi import File, HTTPException, UploadFile, status
+from fastapi.responses import JSONResponse
+from app.services.parsers import *
+
+from app.dependencies import storage
+
+
+def safe_supabase_database_action(action: Callable[[], Any]) -> Dict[str, Any]:
+    try:
+        response = action()
+        data = getattr(response, "data", None)
+        error = getattr(response, "error", None)
+        if not data and hasattr(response, "__dict__"):
+            data = response.__dict__.get("data")
+        if error:
+            raise HTTPException(
+                status_code=500,
+                detail=error,
+            )
+        if data is None:
+            raise HTTPException(
+                status_code=500,
+                detail="No data returned from Supabase",
+            )
+        return {
+            "success": True,
+            "data": data,
+            "error": None,
+        }
+    except HTTPException as e:
+        raise e
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=str(e),
+        )
+
+
+def safe_supabase_storage_action(action: Callable[[], Any]) -> Dict[str, Any]:
+    try:
+        response = action()
+        if hasattr(response, "error") and response.error:
+            raise HTTPException(
+                status_code=500,
+                detail=response.error,
+            )
+        if hasattr(response, "__dict__"):
+            data = response.__dict__
+        elif isinstance(response, dict):
+            data = response
+        else:
+            data = {
+                "result": str(response),
+            }
+        return {
+            "success": True,
+            "data": data,
+            "error": None,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=str(e),
+        )
+
+
+# def manage_atomicity
+
+
+class File_Services:
+    @staticmethod
+    def create_file_hash(file_content):
+        return hashlib.sha256(file_content).hexdigest()
+
+    @staticmethod
+    async def give_file_contents(
+        file: UploadFile = File(...),
+    ):
+        try:
+            return await file.read()
+        except Exception as e:
+            raise HTTPException(
+                status_code=500,
+                detail=str(e),
+            )
+
+    @staticmethod
+    def parse_uploaded_docs(mime_type, file_content):
+        if mime_type == "application/pdf":
+            return {
+                "data": Parsers.parse_pdf(file_content=file_content),
+                "success": True,
+            }
+        elif (
+            mime_type
+            == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        ):
+            return {
+                "data": Parsers.parse_docx(file_content=file_content),
+                "success": True,
+            }
+        else:
+            return {
+                "data": "File of this type is not supported",
+                "success": False,
+            }
+
+    @staticmethod
+    async def check_user_docs(mime_type, file_hash, db, user_id):
+        db_response = await safe_supabase_database_action(
+            lambda: db.table("user_docs")
+            .select("*")
+            .eq("file_hash", file_hash)
+            .eq("user_id", user_id)
+            .eq("mime_type", mime_type)
+            .execute()
+        )
+        return db_response
+
+    @staticmethod
+    async def insert_user_docs_in_db(
+        mime_type,
+        file_name,
+        file_content,
+        file_hash,
+        db,
+        user_id,
+    ):
+        db_response = await safe_supabase_database_action(
+            lambda: db.table("user_docs")
+            .insert(
+                {
+                    "file_name": file_name,
+                    "file_hash": file_hash,
+                    "mime_type": mime_type,
+                    "user_id": user_id,
+                    "file_size": round(len(file_content) / 1024, 2),
+                }
+            )
+            .execute()
+        )
+        return db_response
+
+    @staticmethod
+    async def insert_user_docs_in_storage(
+        file_content,
+        file_hash,
+        mime_type,
+        storage,
+    ):
+        storage_response = await safe_supabase_storage_action(
+            lambda: storage.storage.from_("user_docs").upload(
+                path=file_hash,
+                file=file_content,
+                file_options={
+                    "cache-control": "3600",
+                    "upsert": "false",
+                    "content-type": mime_type,
+                },
+            )
+        )
+        return storage_response
+
+    @staticmethod
+    async def upload_report(
+        file: File,
+        storage,
+        db,
+        user_id,
+    ):
+        file_content = File_Services.give_file_contents(file=file)
+        file_name = file.filename
+        file_hash = File_Services.create_file_hash(file_content=file_content)
+        mime_type = file.content_type()
+        check_hash = await File_Services.check_user_docs(
+            db=db,
+            file_hash=file_hash,
+            mime_type=mime_type,
+            user_id=user_id,
+        )
+        if check_hash["success"]:
+            return JSONResponse(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                content={
+                    "data": "Document already exists, please check your uploaded documents.",
+                },
+            )
+        else:
+            insert_doc_in_storage = File_Services.insert_user_docs_in_storage(
+                storage=storage,
+                file_content=file_content,
+                file_hash=file_hash,
+                mime_type=mime_type,
+            )
+
+            insert_doc_in_db = File_Services.insert_user_docs_in_db(
+                db=db,
+                file_content=file_content,
+                file_hash=file_hash,
+                file_name=file_name,
+                mime_type=mime_type,
+                user_id=user_id,
+            )
+
+            return JSONResponse(
+                status_code=status.HTTP_200_OK,
+                content={
+                    "data": "Document uploaded successfully.",
+                },
+            )
+        return
