@@ -3,14 +3,13 @@ from typing import Any, Callable, Dict
 
 from fastapi import File, HTTPException, UploadFile, status
 from fastapi.responses import JSONResponse
+
 from app.services.parsers import *
 
-from app.dependencies import storage
 
-
-def safe_supabase_database_action(action: Callable[[], Any]) -> Dict[str, Any]:
+async def safe_supabase_database_action(action: Callable[[], Any]) -> Dict[str, Any]:
     try:
-        response = action()
+        response = await action()
         data = getattr(response, "data", None)
         error = getattr(response, "error", None)
         if not data and hasattr(response, "__dict__"):
@@ -39,9 +38,9 @@ def safe_supabase_database_action(action: Callable[[], Any]) -> Dict[str, Any]:
         )
 
 
-def safe_supabase_storage_action(action: Callable[[], Any]) -> Dict[str, Any]:
+async def safe_supabase_storage_action(action: Callable[[], Any]) -> Dict[str, Any]:
     try:
-        response = action()
+        response = await action()
         if hasattr(response, "error") and response.error:
             raise HTTPException(
                 status_code=500,
@@ -67,9 +66,6 @@ def safe_supabase_storage_action(action: Callable[[], Any]) -> Dict[str, Any]:
             status_code=500,
             detail=str(e),
         )
-
-
-# def manage_atomicity
 
 
 class File_Services:
@@ -167,6 +163,31 @@ class File_Services:
         return storage_response
 
     @staticmethod
+    async def delete_user_docs_from_db(
+        file_hash,
+        db,
+        user_id,
+    ):
+        db_response = await safe_supabase_database_action(
+            lambda: db.table("user_docs")
+            .delete()
+            .eq("file_hash", [file_hash])
+            .eq("user_id", user_id)
+            .execute()
+        )
+        return db_response
+
+    @staticmethod
+    async def delete_user_docs_from_storage(
+        file_hash,
+        storage,
+    ):
+        storage_response = await safe_supabase_storage_action(
+            lambda: storage.from_("user_docs").remove([str(file_hash)])
+        )
+        return storage_response
+
+    @staticmethod
     async def upload_report(
         file: File,
         storage,
@@ -191,14 +212,13 @@ class File_Services:
                 },
             )
         else:
-            insert_doc_in_storage = File_Services.insert_user_docs_in_storage(
+            await File_Services.insert_user_docs_in_storage(
                 storage=storage,
                 file_content=file_content,
                 file_hash=file_hash,
                 mime_type=mime_type,
             )
-
-            insert_doc_in_db = File_Services.insert_user_docs_in_db(
+            await File_Services.insert_user_docs_in_db(
                 db=db,
                 file_content=file_content,
                 file_hash=file_hash,
@@ -206,11 +226,67 @@ class File_Services:
                 mime_type=mime_type,
                 user_id=user_id,
             )
-
             return JSONResponse(
                 status_code=status.HTTP_200_OK,
                 content={
                     "data": "Document uploaded successfully.",
                 },
             )
-        return
+
+    @staticmethod
+    async def get_user_doc_hash(db, user_id, file_name):
+        db_response = await safe_supabase_database_action(
+            lambda: db.table("user_docs")
+            .select("*")
+            .eq("user_id", user_id)
+            .eq("file_name", file_name)
+            .execute()
+        )
+        return db_response["success"]["data"][0]["file_hash"]
+
+    @staticmethod
+    async def get_user_doc(db, user_id, file_name):
+        db_response = await safe_supabase_database_action(
+            lambda: db.table("user_docs")
+            .select("*")
+            .eq("user_id", user_id)
+            .eq("file_name", file_name)
+            .execute()
+        )
+        return JSONResponse(
+            status=status.HTTP_200_OK,
+            content={
+                "data": db_response["success"]["data"][0],
+            },
+        )
+
+    @staticmethod
+    async def get_user_docs(db, user_id):
+        db_response = await safe_supabase_database_action(
+            lambda: db.table("user_docs").select("*").eq("user_id", user_id).execute()
+        )
+        return JSONResponse(
+            status=status.HTTP_200_OK,
+            content={
+                "data": db_response["success"]["data"],
+            },
+        )
+
+    @staticmethod
+    async def remove_user_docs(user_id, db, storage, file_name):
+        file_hash = await File_Services.get_user_doc_hash(
+            db=db, file_name=file_name, user_id=user_id
+        )
+        await File_Services.delete_user_docs_from_db(
+            file_hash=file_hash,
+            db=db,
+            user_id=user_id,
+        )
+        await File_Services.delete_user_docs_from_storage(
+            file_hash=file_hash,
+            storage=storage,
+        )
+
+    @staticmethod
+    async def get_report_summary():
+        return JSONResponse(status=status.HTTP_200_OK, content={})

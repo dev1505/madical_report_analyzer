@@ -1,10 +1,11 @@
 from contextlib import asynccontextmanager
 from typing import List
 
-from dependencies import *
 from fastapi import APIRouter, Depends, FastAPI, File, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from services.file_services import *
+
+from app.dependencies import *
+from app.services.file_services import *
 
 my_resources = {}
 

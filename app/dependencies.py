@@ -2,13 +2,12 @@ import os
 
 from dotenv import load_dotenv
 from fastapi import Depends, HTTPException, Request
-from supabase import AsyncClient, acreate_client
+from supabase import Client, create_client
 
 load_dotenv()
 
-
-_db: AsyncClient = None
-_storage: AsyncClient = None
+_db: Client = None
+_storage: Client = None
 
 SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY")
@@ -18,20 +17,27 @@ QDRANT_API_KEY = os.getenv("QDRANT_API_KEY")
 
 def database():
     global _db
-    _db = acreate_client(
+    if _db is not None:
+        return _db
+
+    _db = create_client(
         SUPABASE_URL,
         SUPABASE_ANON_KEY,
     )
-    print(_db)
+
     return _db
 
 
 def storage():
     global _storage
-    _storage = acreate_client(
+    if _storage is not None:
+        return _storage
+
+    _storage = create_client(
         SUPABASE_URL,
         SUPABASE_SERVICE_ROLE_KEY,
     )
+
     return _storage
 
 
