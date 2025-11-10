@@ -1,9 +1,11 @@
+import asyncio
 import hashlib
 from typing import Any, Callable, Dict
 
-from fastapi import File, HTTPException, UploadFile, status
+from fastapi import BackgroundTasks, File, HTTPException, UploadFile, status
 from fastapi.responses import JSONResponse
 
+from app.services.llm_services import LlmService
 from app.services.parsers import *
 
 
@@ -188,11 +190,34 @@ class File_Services:
         return storage_response
 
     @staticmethod
+    async def manage_parsing_and_summary(
+        mime_type,
+        file_content,
+        file_hash,
+        db,
+    ):
+        parsed_doc = File_Services.parse_uploaded_docs(mime_type, file_content)
+        summary_prompt = f"Generate a detailed summary of the given medical report. Report - {parsed_doc['data']}"
+        generate_report_summary = LlmService.generate_report(prompt=summary_prompt)
+        db_response = await safe_supabase_database_action(
+            lambda: db.table("user_docs")
+            .update(
+                {
+                    "file_summary": generate_report_summary,
+                }
+            )
+            .eq("file_hash", file_hash)
+            .execute()
+        )
+        return db_response
+
+    @staticmethod
     async def upload_report(
         file: File,
         storage,
         db,
         user_id,
+        background_tasks: BackgroundTasks,
     ):
         file_content = File_Services.give_file_contents(file=file)
         file_name = file.filename
@@ -226,6 +251,13 @@ class File_Services:
                 mime_type=mime_type,
                 user_id=user_id,
             )
+            background_tasks.add_task(
+                File_Services.manage_parsing_and_summary,
+                mime_type,
+                file_content,
+                file_hash,
+                db,
+            )
             return JSONResponse(
                 status_code=status.HTTP_200_OK,
                 content={
@@ -245,6 +277,19 @@ class File_Services:
         return db_response["success"]["data"][0]["file_hash"]
 
     @staticmethod
+    async def get_user_doc_from_storage(db, user_id, file_name):
+        db_response = await safe_supabase_database_action(
+            lambda: db.table("user_docs")
+            .select("*")
+            .eq("user_id", user_id)
+            .eq("file_name", file_name)
+            .execute()
+        )
+        return {
+            "data": db_response["success"]["data"][0],
+        }
+
+    @staticmethod
     async def get_user_doc(db, user_id, file_name):
         db_response = await safe_supabase_database_action(
             lambda: db.table("user_docs")
@@ -253,12 +298,25 @@ class File_Services:
             .eq("file_name", file_name)
             .execute()
         )
-        return JSONResponse(
-            status=status.HTTP_200_OK,
-            content={
-                "data": db_response["success"]["data"][0],
-            },
+        return {
+            "data": db_response["success"]["data"][0],
+        }
+
+    @staticmethod
+    async def get_user_single_doc_public_path(db, file_hash, storage):
+        database_response = await safe_supabase_database_action(
+            lambda: db.table("user_docs")
+            .select("*")
+            .eq("file_hash", file_hash)
+            .execute()
         )
+        storage_response = await safe_supabase_storage_action(
+            lambda: storage.storage.from_("user_docs").create_signed_url(
+                str(database_response["data"][0]["id"]),
+                3600,
+            )
+        )
+        return storage_response
 
     @staticmethod
     async def get_user_docs(db, user_id):
@@ -288,5 +346,12 @@ class File_Services:
         )
 
     @staticmethod
-    async def get_report_summary():
-        return JSONResponse(status=status.HTTP_200_OK, content={})
+    async def get_report_summary(db, file_hash, user_id):
+        db_response = await safe_supabase_database_action(
+            lambda: db.table("user_docs")
+            .select("*")
+            .eq("file_hash", file_hash)
+            .eq("user_id", user_id)
+            .execute()
+        )
+        return db_response

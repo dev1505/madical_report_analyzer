@@ -1,10 +1,20 @@
 from contextlib import asynccontextmanager
 from typing import List
 
-from fastapi import APIRouter, Depends, FastAPI, File, UploadFile
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    FastAPI,
+    File,
+    UploadFile,
+    status,
+)
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.dependencies import *
+from app.schema import *
 from app.services.file_services import *
 
 my_resources = {}
@@ -38,15 +48,102 @@ app.add_middleware(
 )
 
 
+# private path
 @router.post("/upload/single/file")
 async def upload_file(
+    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     storage=Depends(storage),
     db=Depends(database),
     user=Depends(verify_token),
 ):
     return await File_Services.upload_report(
-        file=file, storage=storage, db=db, user_id=user["id"]
+        file=file,
+        storage=storage,
+        db=db,
+        user_id=user["id"],
+        background_tasks=background_tasks,
+    )
+
+
+# private path
+@router.get("/get/user")
+def get_user_info(user=Depends(verify_token)):
+    return user
+
+
+# private path
+@router.post("/get/user/doc")
+async def get_user_doc(
+    data=User_Docs, db=Depends(database), user=Depends(verify_token)
+):
+    return await File_Services.get_user_doc(
+        db=db,
+        file_name=data.file_name,
+        user_id=user["id"],
+    )
+
+
+# private path
+@router.post("/get/user/doc/path")
+async def get_user_single_doc_public_path(
+    data: User_Doc_Hash,
+    storage=Depends(storage),
+    db=Depends(database),
+    user=Depends(verify_token),
+):
+    return JSONResponse(
+        status=status.HTTP_200_OK,
+        content=await File_Services.get_user_single_doc_public_path(
+            file_hash=data.file_hash,
+            storage=storage,
+            db=db,
+        ),
+    )
+
+
+# private path
+@router.get("/get/user/docs")
+async def get_user_docs(
+    db=Depends(database),
+    user=Depends(verify_token),
+):
+    return await File_Services.get_user_docs(
+        db=db,
+        user_id=user["id"],
+    )
+
+
+# private path
+@router.post("/delete/user/docs")
+async def delete_user_docs(
+    data=User_Docs,
+    storage=Depends(storage),
+    db=Depends(database),
+    user=Depends(verify_token),
+):
+    return await File_Services.remove_user_docs(
+        db=db,
+        file_name=data.file_name,
+        user_id=user["id"],
+        storage=storage,
+    )
+
+
+# private path
+@router.post("/get/report/summary")
+async def get_report_summary(
+    db=Depends(database),
+    data=User_Doc_Hash,
+    user=Depends(verify_token),
+):
+    return JSONResponse(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        content=await File_Services.get_report_summary(
+            db=db,
+            file_hash=data.file_hash,
+            user_id=user["id"],
+        ),
     )
 
 
