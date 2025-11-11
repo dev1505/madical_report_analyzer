@@ -1,4 +1,3 @@
-import asyncio
 import hashlib
 from typing import Any, Callable, Dict
 
@@ -212,24 +211,48 @@ class File_Services:
         return db_response
 
     @staticmethod
+    async def manage_report_analytics(
+        parsed_doc,
+        file_hash,
+        db,
+    ):
+        summary_prompt = f"Generate a anaytics of this report in json format where key is the name of mineral and value is its mineral value, manage deficiency and other give every important information from the report, do not give summary, and if report has no analytics, give empty json, report is given hereby, Report - {parsed_doc['data']}"
+        generate_report_analytics = LlmService.generate_report_analytics(
+            prompt=summary_prompt
+        )
+        print(generate_report_analytics)
+        db_response = await safe_supabase_database_action(
+            lambda: db.table("user_docs")
+            .update(
+                {
+                    "file_analytics": generate_report_analytics,
+                }
+            )
+            .eq("file_hash", file_hash)
+            .execute()
+        )
+        return db_response
+
+    @staticmethod
     async def upload_report(
-        file: File,
         storage,
         db,
         user_id,
         background_tasks: BackgroundTasks,
+        file: UploadFile = File(...),
     ):
-        file_content = File_Services.give_file_contents(file=file)
+        file_content = await File_Services.give_file_contents(file=file)
         file_name = file.filename
         file_hash = File_Services.create_file_hash(file_content=file_content)
-        mime_type = file.content_type()
+        print(file_hash)
+        mime_type = file.content_type
         check_hash = await File_Services.check_user_docs(
             db=db,
             file_hash=file_hash,
             mime_type=mime_type,
             user_id=user_id,
         )
-        if check_hash["success"]:
+        if check_hash["data"]:
             return JSONResponse(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 content={
@@ -237,6 +260,7 @@ class File_Services:
                 },
             )
         else:
+            parsed_doc = File_Services.parse_uploaded_docs(mime_type, file_content)
             await File_Services.insert_user_docs_in_storage(
                 storage=storage,
                 file_content=file_content,
@@ -253,10 +277,17 @@ class File_Services:
             )
             background_tasks.add_task(
                 File_Services.manage_parsing_and_summary,
-                mime_type,
-                file_content,
-                file_hash,
-                db,
+                mime_type=mime_type,
+                parsed_doc=parsed_doc,
+                file_content=file_content,
+                file_hash=file_hash,
+                db=db,
+            )
+            background_tasks.add_task(
+                File_Services.manage_report_analytics,
+                parsed_doc=parsed_doc,
+                file_hash=file_hash,
+                db=db,
             )
             return JSONResponse(
                 status_code=status.HTTP_200_OK,
@@ -274,7 +305,7 @@ class File_Services:
             .eq("file_name", file_name)
             .execute()
         )
-        return db_response["success"]["data"][0]["file_hash"]
+        return db_response["data"][0]["file_hash"]
 
     @staticmethod
     async def get_user_doc_from_storage(db, user_id, file_name):
@@ -285,9 +316,7 @@ class File_Services:
             .eq("file_name", file_name)
             .execute()
         )
-        return {
-            "data": db_response["success"]["data"][0],
-        }
+        return db_response["data"][0]
 
     @staticmethod
     async def get_user_doc(db, user_id, file_name):
@@ -298,9 +327,7 @@ class File_Services:
             .eq("file_name", file_name)
             .execute()
         )
-        return {
-            "data": db_response["success"]["data"][0],
-        }
+        return db_response["data"][0]
 
     @staticmethod
     async def get_user_single_doc_public_path(db, file_hash, storage):
@@ -324,10 +351,8 @@ class File_Services:
             lambda: db.table("user_docs").select("*").eq("user_id", user_id).execute()
         )
         return JSONResponse(
-            status=status.HTTP_200_OK,
-            content={
-                "data": db_response["success"]["data"],
-            },
+            status_code=status.HTTP_200_OK,
+            content=db_response["data"],
         )
 
     @staticmethod

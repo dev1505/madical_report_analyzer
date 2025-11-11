@@ -93,7 +93,7 @@ async def get_user_single_doc_public_path(
     user=Depends(verify_token),
 ):
     return JSONResponse(
-        status=status.HTTP_200_OK,
+        status_code=status.HTTP_200_OK,
         content=await File_Services.get_user_single_doc_public_path(
             file_hash=data.file_hash,
             storage=storage,
