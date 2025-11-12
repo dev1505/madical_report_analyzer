@@ -1,8 +1,10 @@
 import hashlib
-from typing import Any, Callable, Dict
+import json
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from fastapi import BackgroundTasks, File, HTTPException, UploadFile, status
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 
 from app.services.llm_services import LlmService
 from app.services.parsers import *
@@ -191,6 +193,7 @@ class File_Services:
     @staticmethod
     async def manage_parsing_and_summary(
         mime_type,
+        parsed_doc,
         file_content,
         file_hash,
         db,
@@ -216,11 +219,10 @@ class File_Services:
         file_hash,
         db,
     ):
-        summary_prompt = f"Generate a anaytics of this report in json format where key is the name of mineral and value is its mineral value, manage deficiency and other give every important information from the report, do not give summary, and if report has no analytics, give empty json, report is given hereby, Report - {parsed_doc['data']}"
+        summary_prompt = f"Generate a anaytics of this report in parsable and clean dictionary format, where key is the name of mineral and value is its mineral value, manage deficiency and other give every important information from the report, do not give summary, and if report has no analytics, give empty json, report is given hereby, Report - {parsed_doc['data']}"
         generate_report_analytics = LlmService.generate_report_analytics(
             prompt=summary_prompt
         )
-        print(generate_report_analytics)
         db_response = await safe_supabase_database_action(
             lambda: db.table("user_docs")
             .update(
@@ -244,7 +246,6 @@ class File_Services:
         file_content = await File_Services.give_file_contents(file=file)
         file_name = file.filename
         file_hash = File_Services.create_file_hash(file_content=file_content)
-        print(file_hash)
         mime_type = file.content_type
         check_hash = await File_Services.check_user_docs(
             db=db,
@@ -331,15 +332,9 @@ class File_Services:
 
     @staticmethod
     async def get_user_single_doc_public_path(db, file_hash, storage):
-        database_response = await safe_supabase_database_action(
-            lambda: db.table("user_docs")
-            .select("*")
-            .eq("file_hash", file_hash)
-            .execute()
-        )
         storage_response = await safe_supabase_storage_action(
             lambda: storage.storage.from_("user_docs").create_signed_url(
-                str(database_response["data"][0]["id"]),
+                file_hash,
                 3600,
             )
         )
