@@ -61,6 +61,11 @@ clean_analytics_schema = {
                                 "minItems": 2,
                                 "maxItems": 2,
                             },
+                            "recommendations": {
+                                "type": "string",
+                                "title": "Recommendations",
+                                "description": "Doctor’s suggestions or dietary recommendations",
+                            },
                             "remark": {
                                 "type": "string",
                                 "title": "Remark",
@@ -70,11 +75,6 @@ clean_analytics_schema = {
                                 "type": "string",
                                 "title": "Observations",
                                 "description": "Brief clinical observation based on the result",
-                            },
-                            "recommendations": {
-                                "type": "string",
-                                "title": "Recommendations",
-                                "description": "Doctor’s suggestions or dietary recommendations",
                             },
                         },
                         "required": ["remark", "observations"],

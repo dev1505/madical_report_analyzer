@@ -57,12 +57,18 @@ async def upload_file(
     db=Depends(database),
     user=Depends(verify_token),
 ):
-    return await File_Services.upload_report(
+    await File_Services.upload_report(
         file=file,
         storage=storage,
         db=db,
         user_id=user["id"],
         background_tasks=background_tasks,
+    )
+    return JSONResponse(
+        status_code=status.HTTP_200_OK,
+        content={
+            "data": "Document uploaded successfully.",
+        },
     )
 
 
@@ -75,11 +81,11 @@ def get_user_info(user=Depends(verify_token)):
 # private path
 @router.post("/get/user/doc")
 async def get_user_doc(
-    data=User_Docs, db=Depends(database), user=Depends(verify_token)
+    data: User_Doc_Hash, db=Depends(database), user=Depends(verify_token)
 ):
     return await File_Services.get_user_doc(
         db=db,
-        file_name=data.file_name,
+        file_hash=data.file_hash,
         user_id=user["id"],
     )
 
@@ -115,18 +121,22 @@ async def get_user_docs(
 
 
 # private path
-@router.post("/delete/user/docs")
+@router.post("/delete/user/doc")
 async def delete_user_docs(
-    data=User_Docs,
+    data: User_Doc_Hash,
     storage=Depends(storage),
     db=Depends(database),
     user=Depends(verify_token),
 ):
-    return await File_Services.remove_user_docs(
+    await File_Services.remove_user_docs(
         db=db,
-        file_name=data.file_name,
+        file_hash=data.file_hash,
         user_id=user["id"],
         storage=storage,
+    )
+    return JSONResponse(
+        status_code=status.HTTP_200_OK,
+        content="Report deleted successfully",
     )
 
 

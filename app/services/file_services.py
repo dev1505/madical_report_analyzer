@@ -5,7 +5,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from fastapi import BackgroundTasks, File, HTTPException, UploadFile, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
-
+import asyncio
 from app.services.llm_services import LlmService
 from app.services.parsers import *
 
@@ -174,7 +174,7 @@ class File_Services:
         db_response = await safe_supabase_database_action(
             lambda: db.table("user_docs")
             .delete()
-            .eq("file_hash", [file_hash])
+            .eq("file_hash", file_hash)
             .eq("user_id", user_id)
             .execute()
         )
@@ -186,7 +186,7 @@ class File_Services:
         storage,
     ):
         storage_response = await safe_supabase_storage_action(
-            lambda: storage.from_("user_docs").remove([str(file_hash)])
+            lambda: storage.storage.from_("user_docs").remove([file_hash])
         )
         return storage_response
 
@@ -262,40 +262,39 @@ class File_Services:
             )
         else:
             parsed_doc = File_Services.parse_uploaded_docs(mime_type, file_content)
-            await File_Services.insert_user_docs_in_storage(
-                storage=storage,
-                file_content=file_content,
-                file_hash=file_hash,
-                mime_type=mime_type,
+            await asyncio.gather(
+                File_Services.insert_user_docs_in_storage(
+                    storage=storage,
+                    file_content=file_content,
+                    file_hash=file_hash,
+                    mime_type=mime_type,
+                ),
+                File_Services.insert_user_docs_in_db(
+                    db=db,
+                    file_content=file_content,
+                    file_hash=file_hash,
+                    file_name=file_name,
+                    mime_type=mime_type,
+                    user_id=user_id,
+                ),
             )
-            await File_Services.insert_user_docs_in_db(
-                db=db,
-                file_content=file_content,
-                file_hash=file_hash,
-                file_name=file_name,
-                mime_type=mime_type,
-                user_id=user_id,
+            asyncio.create_task(
+                File_Services.manage_parsing_and_summary(
+                    mime_type=mime_type,
+                    parsed_doc=parsed_doc,
+                    file_content=file_content,
+                    file_hash=file_hash,
+                    db=db,
+                )
             )
-            background_tasks.add_task(
-                File_Services.manage_parsing_and_summary,
-                mime_type=mime_type,
-                parsed_doc=parsed_doc,
-                file_content=file_content,
-                file_hash=file_hash,
-                db=db,
+            asyncio.create_task(
+                File_Services.manage_report_analytics(
+                    parsed_doc=parsed_doc,
+                    file_hash=file_hash,
+                    db=db,
+                )
             )
-            background_tasks.add_task(
-                File_Services.manage_report_analytics,
-                parsed_doc=parsed_doc,
-                file_hash=file_hash,
-                db=db,
-            )
-            return JSONResponse(
-                status_code=status.HTTP_200_OK,
-                content={
-                    "data": "Document uploaded successfully.",
-                },
-            )
+            return True
 
     @staticmethod
     async def get_user_doc_hash(db, user_id, file_name):
@@ -320,12 +319,12 @@ class File_Services:
         return db_response["data"][0]
 
     @staticmethod
-    async def get_user_doc(db, user_id, file_name):
+    async def get_user_doc(db, user_id, file_hash):
         db_response = await safe_supabase_database_action(
             lambda: db.table("user_docs")
             .select("*")
             .eq("user_id", user_id)
-            .eq("file_name", file_name)
+            .eq("file_hash", file_hash)
             .execute()
         )
         return db_response["data"][0]
@@ -351,19 +350,18 @@ class File_Services:
         )
 
     @staticmethod
-    async def remove_user_docs(user_id, db, storage, file_name):
-        file_hash = await File_Services.get_user_doc_hash(
-            db=db, file_name=file_name, user_id=user_id
-        )
+    async def remove_user_docs(user_id, db, storage, file_hash):
         await File_Services.delete_user_docs_from_db(
             file_hash=file_hash,
             db=db,
             user_id=user_id,
         )
+
         await File_Services.delete_user_docs_from_storage(
             file_hash=file_hash,
             storage=storage,
         )
+        return True
 
     @staticmethod
     async def get_report_summary(db, file_hash, user_id):
